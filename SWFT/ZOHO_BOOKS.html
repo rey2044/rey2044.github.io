@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Books Customer Review</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--ink:#172033;--muted:#667085;--line:#e3e8ef;--blue:#2855c5;--green:#067647;--amber:#b54708;--red:#b42318}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px Arial,sans-serif;color:var(--ink)}
+header{background:#172747;color:#fff;padding:22px 26px}h1{font-size:22px;margin:0 0 5px}header p{margin:0;color:#d6deed}
+main{max-width:1450px;margin:22px auto;padding:0 18px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.upload{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.upload input{max-width:380px}
+input[type=file],input[type=search],select{padding:11px;border:1px solid #cbd5e1;border-radius:8px;background:white;color:var(--ink)}
+input[type=search]{width:100%;font-size:16px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0}.stat{background:white;border:1px solid var(--line);border-radius:10px;padding:14px}.stat span{color:var(--muted)}.stat b{display:block;font-size:25px;margin-top:5px}
+.searchrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}.hint{font-size:12px;color:var(--muted);margin-top:7px}
+button{border:0;border-radius:8px;padding:11px 15px;background:var(--blue);color:white;font-weight:600;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}
+.tablewrap{overflow:auto;max-height:68vh;border:1px solid var(--line);border-radius:9px;margin-top:12px}
+table{border-collapse:collapse;width:100%;min-width:1000px;font-size:12px}th,td{padding:10px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{position:sticky;top:0;background:#f0f3f8;z-index:1}td select{padding:7px;min-width:145px}
+tr.status-Matched{background:#f0fdf4}tr.status-Critical{background:#fff5f5}tr.status-Need-followup{background:#fffbeb}
+.badge{display:inline-block;padding:4px 8px;border-radius:20px;background:#eef2f6;color:#475467;font-size:11px}
+.empty{text-align:center;padding:35px;color:var(--muted)}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.searchrow{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header><h1>Zoho Books – Customer Review</h1><p>Upload one Books export, search customers instantly, mark each row and export the reviewed workbook.</p></header>
+<main>
+<section class="card upload">
+ <div><strong>Upload Zoho Books Excel file</strong><div class="hint">.xlsx, .xls or .csv · processed in your browser</div></div>
+ <input id="file" type="file" accept=".xlsx,.xls,.csv">
+ <button id="export" disabled>Export updated Excel</button>
+ <span id="fileInfo" class="hint">No file loaded</span>
+</section>
+<section class="stats">
+ <div class="stat"><span>Total clients</span><b id="clients">0</b></div>
+ <div class="stat"><span>Clients checked</span><b id="checked" style="color:var(--green)">0</b></div>
+ <div class="stat"><span>Clients yet to check</span><b id="remaining" style="color:var(--red)">0</b></div>
+ <div class="stat"><span>Rows marked</span><b id="marked">0</b></div>
+</section>
+<section class="card" style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">
+ <div><span class="hint">Selected rows</span><b id="selectedCount" style="display:block;font-size:23px">0</b></div>
+ <div><span class="hint">Selected total amount (BCY)</span><b id="selectedTotal" style="display:block;font-size:23px">0.00</b></div>
+ <div class="hint">Tick the checkbox beside any searched row to include its amount in this total.</div>
+ <button id="clearSelection" class="secondary" disabled>Clear selection</button>
+</section>
+<section class="card">
+ <div class="searchrow">
+  <div><label for="search"><strong>Search customer, invoice number, product or description</strong></label><input id="search" type="search" placeholder="Type 2–3 characters to show all related rows…" disabled><div class="hint" id="resultInfo">Upload a workbook to start.</div></div>
+  <div><button id="clear" class="secondary" disabled>Clear search</button></div>
+ </div>
+ <div class="tablewrap" id="tablewrap"><div class="empty">Your Books rows will appear here after upload.</div></div>
+</section>
+<p class="hint">A client is counted as “checked” only when every row belonging to that customer has one of the four review statuses. Review statuses and selected checkboxes autosave in this browser on this device. Export a reviewed Excel copy for backup or sharing. Browser autosave is local to this browser; it is not cloud/server storage.</p>
+<p class="hint" id="saveInfo" aria-live="polite">Autosave will start after you upload a workbook.</p>
+</main>
+<script>
+let wb=null, rows=[], headers=[], sourceName='books_upload', storageKey='';
+const $=id=>document.getElementById(id);
+const moneyFmt=n=>Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const amountOf=r=>{const raw=findKey(r,['bcy_total','total','amount','invoice amount']);const n=Number(String(raw??'').replace(/[,₹ ]/g,''));if(Number.isFinite(n))return n;const price=Number(String(findKey(r,['bcy_item_price','item price'])??'').replace(/[,₹ ]/g,''));const qty=Number(String(findKey(r,['quantity_ordered','quantity'])??'').replace(/[,₹ ]/g,''));return Number.isFinite(price*qty)?price*qty:0;};
+function saveLocal(){if(!storageKey||!rows.length)return;try{localStorage.setItem(storageKey,JSON.stringify({rows:rows.map(r=>({status:r.__reviewStatus||'',selected:!!r.__selected}))}));$('saveInfo').textContent='Autosaved in this browser just now.';}catch(err){$('saveInfo').textContent='Autosave unavailable (browser storage may be disabled or full). Export the workbook to keep your changes.';}}
+function restoreLocal(){try{const raw=localStorage.getItem(storageKey);if(!raw)return false;const saved=JSON.parse(raw);if(!Array.isArray(saved.rows)||saved.rows.length!==rows.length)return false;rows=rows.map((r,i)=>({...r,__reviewStatus:saved.rows[i]?.status||r.__reviewStatus||'',__selected:!!saved.rows[i]?.selected}));$('saveInfo').textContent='Restored your last autosaved review from this browser.';return true;}catch(e){return false;}}
+const norm=s=>String(s??'').toLowerCase().normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+const findKey=(r,names)=>{for(const n of names){const k=Object.keys(r).find(x=>norm(x)===norm(n));if(k!==undefined)return r[k]}return ''};
+const customer=r=>String(findKey(r,['customer_name','customer name','customer'])||'(Customer name blank)').trim();
+const statuses=['','Matched','Need to check','Critical','Need Followup'];
+$('file').addEventListener('change',async e=>{
+ const f=e.target.files[0];if(!f)return;
+ const data=await f.arrayBuffer();wb=XLSX.read(data,{type:'array'});
+ const sheet=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(sheet,{defval:''});
+ headers=Object.keys(rows[0]||{});sourceName=f.name.replace(/\.[^.]+$/,'');
+ // Restore exported review statuses, then overlay the latest browser autosave.
+ rows=rows.map((r,i)=>({...r,__rowId:i,__reviewStatus:findKey(r,['Review Status','Reconciliation Status'])||'',__selected:false}));
+ storageKey='zohoBooksReview::'+f.name+'::'+f.size+'::'+f.lastModified;
+ restoreLocal();
+ $('fileInfo').textContent=`${f.name} · ${rows.length.toLocaleString()} rows · ${wb.SheetNames[0]}`;
+ $('search').disabled=false;$('clear').disabled=false;$('export').disabled=false;
+ render();updateStats();
+});
+function updateStats(){
+ const groups=new Map();rows.forEach(r=>{const k=customer(r);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)});
+ const done=[...groups.values()].filter(a=>a.length&&a.every(r=>statuses.slice(1).includes(r.__reviewStatus))).length;
+ $('clients').textContent=groups.size.toLocaleString();$('checked').textContent=done.toLocaleString();$('remaining').textContent=(groups.size-done).toLocaleString();
+ $('marked').textContent=rows.filter(r=>statuses.slice(1).includes(r.__reviewStatus)).length.toLocaleString();
+ const selected=rows.filter(r=>r.__selected);$('selectedCount').textContent=selected.length.toLocaleString();$('selectedTotal').textContent=moneyFmt(selected.reduce((sum,r)=>sum+amountOf(r),0));$('clearSelection').disabled=selected.length===0;
+}
+function render(){
+ if(!rows.length){$('tablewrap').innerHTML='<div class="empty">No data rows found in the first worksheet.</div>';return}
+ const q=norm($('search').value);
+ const visible=rows.filter(r=>!q||norm(Object.entries(r).filter(([k])=>!k.startsWith('__')).map(([k,v])=>v).join(' ')).includes(q));
+ $('resultInfo').textContent=`Showing ${visible.length.toLocaleString()} of ${rows.length.toLocaleString()} rows · ${new Set(visible.map(customer)).size.toLocaleString()} customers`;
+ if(!visible.length){$('tablewrap').innerHTML='<div class="empty">No matching rows. Try another search.</div>';return}
+ const displayHeaders=headers.filter(h=>!['Review Status','Reconciliation Status'].includes(h));
+ let html='<table><thead><tr><th>Select</th>'+displayHeaders.map(h=>`<th>${esc(h)}</th>`).join('')+'<th>Review Status</th></tr></thead><tbody>';
+ for(const r of visible){
+  const st=r.__reviewStatus, cls=st==='Need Followup'?'Need-followup':st;
+  html+=`<tr class="${st?'status-'+cls:''}"><td><input type="checkbox" aria-label="Include row ${r.__rowId+1} in selected total" data-select="${r.__rowId}" ${r.__selected?'checked':''}></td>`+displayHeaders.map(h=>`<td>${esc(r[h])}</td>`).join('');
+  html+=`<td><select aria-label="Review status for row ${r.__rowId+1}" data-row="${r.__rowId}">`+statuses.map(s=>`<option value="${esc(s)}" ${s===st?'selected':''}>${s||'Select status…'}</option>`).join('')+'</select></td></tr>';
+ }
+ html+='</tbody></table>';$('tablewrap').innerHTML=html;
+ $('tablewrap').querySelectorAll('select[data-row]').forEach(sel=>sel.addEventListener('change',e=>{const r=rows[Number(e.target.dataset.row)];r.__reviewStatus=e.target.value;updateStats();saveLocal();const tr=e.target.closest('tr');tr.className=e.target.value?`status-${e.target.value==='Need Followup'?'Need-followup':e.target.value}`:'';}));
+ $('tablewrap').querySelectorAll('input[data-select]').forEach(box=>box.addEventListener('change',e=>{rows[Number(e.target.dataset.select)].__selected=e.target.checked;updateStats();saveLocal();}));
+}
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('search').addEventListener('input',render);
+$('clear').onclick=()=>{$('search').value='';render();$('search').focus()};
+$('clearSelection').onclick=()=>{rows.forEach(r=>r.__selected=false);render();updateStats();saveLocal();};
+$('export').onclick=()=>{
+ if(!rows.length)return;
+ const out=rows.map(r=>{const o={};headers.forEach(h=>{if(!['Review Status','Reconciliation Status'].includes(h))o[h]=r[h]});o['Review Status']=r.__reviewStatus;return o});
+ const ws=XLSX.utils.json_to_sheet(out);const outWb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(outWb,ws,'Books Review');
+ XLSX.writeFile(outWb,`${sourceName}_reviewed.xlsx`);
+};
+</script></body></html>
